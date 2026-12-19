@@ -113,6 +113,38 @@ resource "vault_database_secret_backend_static_role" "this" {
   depends_on = [vault_database_secret_backend_connection.this]
 }
 
+# --- Vault ACL Policies ---
+resource "vault_policy" "this" {
+  for_each = var.policies
+
+  name   = each.value.name
+  policy = each.value.policy
+}
+
+# --- AppRole Auth Backend & Roles ---
+resource "vault_auth_backend" "approle" {
+  count = var.enable_approle ? 1 : 0
+
+  type        = "approle"
+  path        = "approle"
+  description = "AppRole authentication backend for applications and services."
+}
+
+resource "vault_approle_auth_backend_role" "this" {
+  for_each = var.enable_approle ? var.approle_roles : {}
+
+  backend            = vault_auth_backend.approle[0].path
+  role_name          = each.value.role_name
+  token_policies     = each.value.token_policies
+  token_ttl          = each.value.token_ttl
+  token_max_ttl      = each.value.token_max_ttl
+  secret_id_ttl      = each.value.secret_id_ttl
+  secret_id_num_uses = each.value.secret_id_num_uses
+
+  depends_on = [vault_auth_backend.approle, vault_policy.this]
+}
+
+
 # --- KV v2 Secret Engines ---
 resource "vault_mount" "kv" {
   for_each = var.kv_mounts
