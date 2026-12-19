@@ -77,6 +77,34 @@ variable "database_static_roles" {
   default = {}
 }
 
+variable "policies" {
+  description = "Map of Vault ACL policies."
+  type = map(object({
+    name   = string
+    policy = string
+  }))
+  default = {}
+}
+
+variable "enable_approle" {
+  description = "Enable Vault AppRole auth backend for machine-to-machine authentication."
+  type        = bool
+  default     = false
+}
+
+variable "approle_roles" {
+  description = "Map of AppRole roles bound to policies."
+  type = map(object({
+    role_name         = string
+    token_policies    = list(string)
+    token_ttl         = optional(number, 3600)
+    token_max_ttl     = optional(number, 14400)
+    secret_id_ttl     = optional(number, 0)
+    secret_id_num_uses = optional(number, 0)
+  }))
+  default = {}
+}
+
 variable "kv_mounts" {
   description = "Map of KV v2 secret engines for general application configuration."
   type = map(object({
