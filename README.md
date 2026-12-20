@@ -99,6 +99,27 @@ get from api
 curl -s --header "X-Vault-Token: YOUR_TOKEN" https://127.0.0.1:8200/v1/ldap/static-cred/app-ldap-role --insecure
 ```
 
+HOW TO ADD ENV VARIBLES WINDOWS POWERSHELL
+--By System
+```bash
+[Environment]::SetEnvironmentVariable("VAULT_ADDR", "https://127.0.0.1:8200", "Machine")
+[Environment]::SetEnvironmentVariable("VAULT_ROLE_ID", "YOUR_ROLE_ID", "Machine")
+[Environment]::SetEnvironmentVariable("VAULT_SECRET_ID", "YOUR_SECRET_ID", "Machine")
+```
+
+--By User
+```bash
+[Environment]::SetEnvironmentVariable("VAULT_ADDR", "https://127.0.0.1:8200", "User")
+[Environment]::SetEnvironmentVariable("VAULT_ROLE_ID", "YOUR_ROLE_ID", "User")
+[Environment]::SetEnvironmentVariable("VAULT_SECRET_ID", "YOUR_SECRET_ID", "User")
+```
+
+-- Opsional (khusus Vault Enterprise / HCP Vault):
+```bash
+# [Environment]::SetEnvironmentVariable("VAULT_NAMESPACE", "YOUR_NAMESPACE", "Machine")
+```
+
+
 HOW TO RUN sync-vault-iis.ps1
 ```bash
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Scripts\sync-vault-iis.ps1" -TargetAppPools "DefaultAppPool"
@@ -108,6 +129,10 @@ HOW TO RUN sync-vault-winservice.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Scripts\sync-vault-winservice.ps1" -TargetServices "VaultSyncTestSvc"
 ```
 
+SAMPLE RUN BOTH 
+```bash
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Scripts\sync-vault-winservice.ps1" -TargetServices "VaultSyncTestSvc,HelloWorldSvcTest"; powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Scripts\sync-vault-iis.ps1" -TargetAppPools "DefaultAppPool,ApiAppPool"
+```
 
 SYNC DB:
 
