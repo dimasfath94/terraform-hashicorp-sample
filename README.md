@@ -99,6 +99,11 @@ get from api
 curl -s --header "X-Vault-Token: YOUR_TOKEN" https://127.0.0.1:8200/v1/ldap/static-cred/app-ldap-role --insecure
 ```
 
+HOW TO RUN sync-vault-iis.ps1
+```bash
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Scripts\sync-vault-iis.ps1" -TargetAppPools "DefaultAppPool"
+```
+
 
 SYNC DB:
 
