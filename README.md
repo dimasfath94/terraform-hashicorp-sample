@@ -103,6 +103,10 @@ HOW TO RUN sync-vault-iis.ps1
 ```bash
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Scripts\sync-vault-iis.ps1" -TargetAppPools "DefaultAppPool"
 ```
+HOW TO RUN sync-vault-winservice.ps1
+```bash
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Scripts\sync-vault-winservice.ps1" -TargetServices "VaultSyncTestSvc"
+```
 
 
 SYNC DB:
