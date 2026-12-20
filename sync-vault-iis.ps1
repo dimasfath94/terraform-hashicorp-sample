@@ -1,28 +1,120 @@
+param(
+    [string[]]$TargetAppPools = @()
+)
+
 $ErrorActionPreference = "Stop"
 
-# --- Konfigurasi Target IIS Application Pool ---
-$AppPoolName   = "DefaultAppPool"
-$AdUser        = "DOMAIN\svc-database"
-$VaultCredPath = "ldap/static-cred/app-ldap-role"
-$StateFile     = "C:\ProgramData\VaultSync\iis_$AppPoolName.state"
-$AppCmdPath    = "$env:SystemRoot\System32\inetsrv\appcmd.exe"
-$SkipTlsVerify = $true                   # Set $false di produksi dengan CA valid
+# ==============================================================================
+# KONFIGURASI TARGET IIS & VAULT
+# ==============================================================================
+$AdUser            = ".\svc-database"   # Di produksi domain: "DOMAIN\svc-database"
+$IsLocalLabAccount = $true              # Set $false jika Windows sudah domain-joined ke AD
+$VaultCredPath     = "ldap-ad/static-cred/app-ldap-role"
+$StateFile         = "C:\ProgramData\VaultSync\iis_pools.state"
+$AppCmdPath        = "$env:SystemRoot\System32\inetsrv\appcmd.exe"
+$SkipTlsVerify     = $true              # Set $false di produksi dengan sertifikat CA valid
 
 if (-not (Test-Path $AppCmdPath)) {
     throw "appcmd.exe tidak ditemukan di $AppCmdPath. Pastikan fitur IIS sudah terpasang."
 }
 
-# --- Ambil Konfigurasi dari Environment Variables ---
-$VaultAddr  = [Environment]::GetEnvironmentVariable("VAULT_ADDR", "Machine")
-$VaultNs    = [Environment]::GetEnvironmentVariable("VAULT_NAMESPACE", "Machine")
-$RoleId     = [Environment]::GetEnvironmentVariable("VAULT_ROLE_ID", "Machine")
-$SecretId   = [Environment]::GetEnvironmentVariable("VAULT_SECRET_ID", "Machine")
-
-if (-not $VaultAddr -or -not $RoleId -or -not $SecretId) {
-    throw "Environment variables VAULT_ADDR, VAULT_ROLE_ID, atau VAULT_SECRET_ID belum di-set."
+# ==============================================================================
+# HELPER: RESOLVE ENVIRONMENT VARIABLE (Process -> User -> Machine)
+# ==============================================================================
+function Get-VaultEnvVar {
+    param([Parameter(Mandatory=$true)][string]$Name)
+    foreach ($scope in @("Process", "User", "Machine")) {
+        $val = [Environment]::GetEnvironmentVariable($Name, $scope)
+        if (-not [string]::IsNullOrWhiteSpace($val)) {
+            return $val.Trim()
+        }
+    }
+    return $null
 }
 
-# --- Dukungan TLS 1.2 & Bypass Self-Signed Cert (Khusus Lab) ---
+$VaultAddr = Get-VaultEnvVar -Name "VAULT_ADDR"
+$VaultNs   = Get-VaultEnvVar -Name "VAULT_NAMESPACE"
+$RoleId    = Get-VaultEnvVar -Name "VAULT_ROLE_ID"
+$SecretId  = Get-VaultEnvVar -Name "VAULT_SECRET_ID"
+
+if (-not $VaultAddr -or -not $RoleId -or -not $SecretId) {
+    throw "Environment variables VAULT_ADDR, VAULT_ROLE_ID, atau VAULT_SECRET_ID tidak ditemukan di scope Process, User, maupun Machine."
+}
+
+# ==============================================================================
+# HELPER: AUTO-DISCOVER & STATUS IIS APPLICATION POOL
+# ==============================================================================
+function Resolve-TargetAppPools {
+    param(
+        [string[]]$ConfiguredPools,
+        [string]$UserIdentity
+    )
+
+    # Normalisasi jika user mengirim string dipisah koma dalam satu argumen
+    $normalized = @()
+    foreach ($item in $ConfiguredPools) {
+        if (-not [string]::IsNullOrWhiteSpace($item)) {
+            $normalized += ($item -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+        }
+    }
+
+    if ($normalized.Count -gt 0) {
+        return $normalized
+    }
+
+    # Auto-detect semua AppPool yang sudah memakai userName=$UserIdentity
+    [xml]$poolsXml = & $AppCmdPath list apppool /xml
+    $matched = @()
+    foreach ($pool in $poolsXml.appcmd.APPPOOL) {
+        $uName = $pool.add.processModel.userName
+        if (-not [string]::IsNullOrWhiteSpace($uName) -and $uName -ieq $UserIdentity) {
+            $matched += $pool.'APPPOOL.NAME'
+        }
+    }
+    return $matched
+}
+
+function Get-AppPoolState {
+    param([string]$PoolName)
+    $state = (& $AppCmdPath list apppool "$PoolName" /text:state 2>$null)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($state)) {
+        throw "Application Pool '$PoolName' tidak ditemukan di IIS."
+    }
+    return $state.Trim()
+}
+
+function Ensure-AppPoolRunning {
+    param(
+        [string]$PoolName,
+        [bool]$CredentialUpdated
+    )
+
+    $currentState = Get-AppPoolState -PoolName $PoolName
+
+    if ($currentState -ieq "Stopped") {
+        Write-Output "  -> AppPool '$PoolName' dalam kondisi Stopped. Menyalakan (start)..."
+        $startOut = & $AppCmdPath start apppool /apppool.name:"$PoolName"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Gagal menyalakan AppPool '$PoolName': $startOut"
+        }
+        Write-Output "  -> AppPool '$PoolName' berhasil dinyalakan (Started)."
+    }
+    elseif ($CredentialUpdated) {
+        Write-Output "  -> AppPool '$PoolName' dalam kondisi $currentState. Melakukan recycle..."
+        $recycleOut = & $AppCmdPath recycle apppool /apppool.name:"$PoolName"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Gagal me-recycle AppPool '$PoolName': $recycleOut"
+        }
+        Write-Output "  -> AppPool '$PoolName' berhasil di-recycle."
+    }
+    else {
+        Write-Output "  -> AppPool '$PoolName' sudah berjalan ($currentState) dan password terkini."
+    }
+}
+
+# ==============================================================================
+# DUKUNGAN TLS 1.2 & BYPASS SELF-SIGNED CERT (KHUSUS LAB)
+# ==============================================================================
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 if ($SkipTlsVerify) {
     add-type @"
@@ -35,13 +127,14 @@ public class TrustAllCertsPolicy : ICertificatePolicy {
     [System.Net.ServicePointManager]::CertificatePolicy = New-Object TrustAllCertsPolicy
 }
 
-# --- Header Dasar (Sertakan Namespace Jika Ada) ---
+# ==============================================================================
+# 1. LOGIN APPROLE & AMBIL METADATA ROTASI DARI VAULT
+# ==============================================================================
 $BaseHeaders = @{}
 if (-not [string]::IsNullOrWhiteSpace($VaultNs)) {
     $BaseHeaders["X-Vault-Namespace"] = $VaultNs
 }
 
-# --- 1. Login AppRole -> Ambil Client Token ---
 $LoginBody = @{
     role_id   = $RoleId
     secret_id = $SecretId
@@ -53,11 +146,8 @@ $LoginResp = Invoke-RestMethod -Method Post `
     -ContentType "application/json" `
     -Body $LoginBody
 
-$ClientToken = $LoginResp.auth.client_token
-
-# --- 2. Ambil Password & Timestamp Rotasi dari Vault ---
 $AuthHeaders = $BaseHeaders.Clone()
-$AuthHeaders["X-Vault-Token"] = $ClientToken
+$AuthHeaders["X-Vault-Token"] = $LoginResp.auth.client_token
 
 $CredResp = Invoke-RestMethod -Method Get `
     -Uri "$VaultAddr/v1/$VaultCredPath" `
@@ -66,36 +156,76 @@ $CredResp = Invoke-RestMethod -Method Get `
 $NewPassword  = $CredResp.data.password
 $LastRotation = [string]$CredResp.data.last_vault_rotation
 
-# --- 3. Cek Apakah Password Sudah Berubah Sejak Sync Terakhir ---
+# ==============================================================================
+# 2. TENTUKAN DAFTAR TARGET APPLICATION POOL
+# ==============================================================================
+$PoolsToManage = Resolve-TargetAppPools -ConfiguredPools $TargetAppPools -UserIdentity $AdUser
+if (-not $PoolsToManage -or $PoolsToManage.Count -eq 0) {
+    Write-Output "Tidak ada IIS Application Pool yang ditargetkan atau memakai identity '$AdUser'. Selesai."
+    exit 0
+}
+
+Write-Output "Target IIS Application Pools ($($PoolsToManage.Count)): $($PoolsToManage -join ', ')"
+
+# ==============================================================================
+# 3. CEK APAKAH ADA ROTASI BARU DARI VAULT
+# ==============================================================================
 $StateDir = Split-Path -Parent $StateFile
 if (-not (Test-Path $StateDir)) {
     New-Item -ItemType Directory -Path $StateDir -Force | Out-Null
 }
 
 $SavedRotation = if (Test-Path $StateFile) { (Get-Content -Path $StateFile -Raw).Trim() } else { "" }
+$HasNewRotation = ($LastRotation -ne $SavedRotation -or [string]::IsNullOrWhiteSpace($SavedRotation))
 
-if ($LastRotation -eq $SavedRotation -and -not [string]::IsNullOrWhiteSpace($SavedRotation)) {
-    Write-Output "Tidak ada rotasi baru (last_vault_rotation: $LastRotation). Selesai."
+if (-not $HasNewRotation) {
+    Write-Output "Tidak ada rotasi baru (last_vault_rotation: $LastRotation). Memeriksa kesehatan status AppPool..."
+    foreach ($pool in $PoolsToManage) {
+        Ensure-AppPoolRunning -PoolName $pool -CredentialUpdated $false
+    }
     exit 0
 }
 
-# --- 4. Update Identity IIS App Pool via appcmd.exe & Recycle ---
-Write-Output "Rotasi terdeteksi ($LastRotation). Memperbarui IIS App Pool '$AppPoolName'..."
+# ==============================================================================
+# 4. ROTASI TERDETEKSI -> UPDATE AKUN LOKAL (JIKA LAB) & SEMUA TARGET APPPOOL
+# ==============================================================================
+Write-Output "Rotasi baru terdeteksi ($LastRotation). Memperbarui kredensial..."
 
-$setOut = & $AppCmdPath set config /section:applicationPools `
-    "/[name='$AppPoolName'].processModel.identityType:SpecificUser" `
-    "/[name='$AppPoolName'].processModel.userName:$AdUser" `
-    "/[name='$AppPoolName'].processModel.password:$NewPassword"
-
-if ($LASTEXITCODE -ne 0) {
-    throw "Gagal memperbarui IIS App Pool: $setOut"
+if ($IsLocalLabAccount) {
+    $localUserName = ($AdUser -split '\\')[-1]
+    & net user "$localUserName" "$NewPassword" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Gagal memperbarui password akun lokal '$localUserName'."
+    }
+    Write-Output "  -> Password akun lokal '$localUserName' berhasil disinkronkan."
 }
 
-$recycleOut = & $AppCmdPath recycle apppool /apppool.name:"$AppPoolName"
-if ($LASTEXITCODE -ne 0) {
-    throw "Gagal me-recycle IIS App Pool: $recycleOut"
+$allSucceeded = $true
+foreach ($pool in $PoolsToManage) {
+    try {
+        Write-Output "Memproses AppPool '$pool'..."
+        $setOut = & $AppCmdPath set config /section:applicationPools `
+            "/[name='$pool'].processModel.identityType:SpecificUser" `
+            "/[name='$pool'].processModel.userName:$AdUser" `
+            "/[name='$pool'].processModel.password:$NewPassword"
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "Gagal appcmd set config pada '$pool': $setOut"
+        }
+
+        Ensure-AppPoolRunning -PoolName $pool -CredentialUpdated $true
+    }
+    catch {
+        $allSucceeded = $false
+        Write-Error "Error pada AppPool '$pool': $_"
+    }
 }
 
-# Simpan timestamp rotasi terbaru (jangan pernah simpan password ke file!)
-Set-Content -Path $StateFile -Value $LastRotation -NoNewline
-Write-Output "IIS App Pool '$AppPoolName' berhasil diperbarui dan di-recycle."
+# Simpan state HANYA jika seluruh AppPool berhasil diperbarui
+if ($allSucceeded) {
+    Set-Content -Path $StateFile -Value $LastRotation -NoNewline
+    Write-Output "Seluruh IIS Application Pool ($($PoolsToManage.Count)) berhasil diperbarui dan state disimpan."
+}
+else {
+    throw "Sebagian IIS Application Pool gagal diperbarui. File state tidak diperbarui agar dicoba ulang pada siklus berikutnya."
+}
