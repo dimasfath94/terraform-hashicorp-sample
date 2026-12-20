@@ -59,6 +59,40 @@ sample for login ldap command:
 docker exec my-openldap-server ldapwhoami -x -H ldap://localhost   -D "uid=svc-database,ou=Hashicorp,dc=example,dc=org"   -w "PASSWORD_SVC_DATABASE"
 ```
 
+GET SECRET AND ROLE FROM VAULT UI
+```bash
+vault read -field=role_id auth/approle/role/app-svc-hello/role-id
+```
+```bash
+vault write -f -field=secret_id auth/approle/role/app-svc-hello/secret-id
+```
+
+GET SECRET AND ROLE FROM CURL
+```bash
+curl -k --header "X-Vault-Token: YOUR_TOKEN" https://127.0.0.1:8200/v1/auth/approle/role/app-svc-hello/role-id
+```
+```bash
+curl -k --request POST --header "X-Vault-Token: YOUR_TOKEN" https://127.0.0.1:8200/v1/auth/approle/role/app-svc-hello/secret-id
+```
+
+LOGIN FROM ROLE ID AND SECRET ID
+```bash
+curl -k --request POST --header "Content-Type: application/json" --data "{\"role_id\":\"YOUR_ROLE_ID\",\"secret_id\":\"YOUR_SECRET_ID\"}" https://127.0.0.1:8200/v1/auth/approle/login
+```
+
+LOGIN FROM ROLE ID AND SECRET ID WITH NAMESPACE
+```bash
+curl -k --request POST --header "Content-Type: application/json" --header "X-Vault-Namespace: YOUR_NAMESPACE" --data "{\"role_id\":\"YOUR_ROLE_ID\",\"secret_id\":\"YOUR_SECRET_ID\"}" https://127.0.0.1:8200/v1/auth/approle/login
+```
+
+
+GET SECRET AND ROLE WITH NAMESPACE FROM CURL
+```bash
+curl -k --header "X-Vault-Token: YOUR_TOKEN" --header "X-Vault-Namespace: YOUR_NAMESPACE" https://127.0.0.1:8200/v1/auth/approle/role/app-svc-hello/role-id
+```
+```bash
+curl -k --request POST --header "X-Vault-Token: YOUR_TOKEN" --header "X-Vault-Namespace: YOUR_NAMESPACE" https://127.0.0.1:8200/v1/auth/approle/role/app-svc-hello/secret-id
+```
 
 get from api
 curl -s --header "X-Vault-Token: YOUR_TOKEN" https://127.0.0.1:8200/v1/ldap/static-cred/app-ldap-role --insecure
