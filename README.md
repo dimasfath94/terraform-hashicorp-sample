@@ -95,8 +95,9 @@ curl -k --request POST --header "X-Vault-Token: YOUR_TOKEN" --header "X-Vault-Na
 ```
 
 get from api
+```bash
 curl -s --header "X-Vault-Token: YOUR_TOKEN" https://127.0.0.1:8200/v1/ldap/static-cred/app-ldap-role --insecure
-
+```
 
 
 SYNC DB:
